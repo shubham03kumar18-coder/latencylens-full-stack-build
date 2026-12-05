@@ -28,6 +28,45 @@ async function authenticatedClient() {
   return { supabase, user }
 }
 
+const experimentSchema = z.object({
+  projectId: z.string().uuid(),
+  target: z.string().uuid(),
+  intensity: z.number().finite().min(0).max(1000),
+  duration: z.number().int().min(10).max(300),
+  injectErrors: z.boolean(),
+  observations: z.array(z.object({
+    serviceId: z.string().uuid(),
+    latency: z.number().finite().min(0).max(1000000),
+    error: z.number().finite().min(0).max(100),
+    risk: z.number().finite().min(0).max(100),
+    trend: z.enum(['rising', 'recovering', 'stable']),
+  })).min(1).max(100),
+})
+
+export async function saveExperiment(input: z.infer<typeof experimentSchema>): Promise<ActionState> {
+  const parsed = experimentSchema.safeParse(input)
+  if (!parsed.success || new Set(parsed.data.observations.map(item => item.serviceId)).size !== parsed.data.observations.length) return { message: 'The experiment data is invalid.' }
+  const { supabase, user } = await authenticatedClient()
+  const { data: project } = await supabase.from('projects').select('id').eq('id', parsed.data.projectId).eq('owner_id', user.id).maybeSingle()
+  if (!project) return { message: 'Project not found or unavailable.' }
+  const { data: session, error } = await supabase.from('simulation_sessions').insert({
+    project_id: project.id, target_service_id: parsed.data.target, scenario: 'custom', status: 'complete',
+    intensity: parsed.data.intensity, duration_seconds: parsed.data.duration, inject_errors: parsed.data.injectErrors,
+    ended_at: new Date().toISOString(),
+  }).select('id').single()
+  if (error || !session) return { message: 'Could not save the experiment. Please try again.' }
+  const { error: observationsError } = await supabase.from('simulation_events').insert(parsed.data.observations.map(observation => ({
+    project_id: project.id, session_id: session.id, service_id: observation.serviceId,
+    type: 'snapshot', message: JSON.stringify({ latency: observation.latency, error: observation.error, risk: observation.risk, trend: observation.trend }),
+  })))
+  if (observationsError) {
+    const { error: cleanupError } = await supabase.from('simulation_sessions').delete().eq('id', session.id).eq('project_id', project.id)
+    return { message: cleanupError ? 'The observations could not be saved and an incomplete experiment may remain.' : 'Could not save the observations. Please try again.' }
+  }
+  revalidatePath('/dashboard')
+  return { message: 'Experiment snapshot saved.', success: true }
+}
+
 export async function signOut() {
   const supabase = await createClient()
   await supabase.auth.signOut()
