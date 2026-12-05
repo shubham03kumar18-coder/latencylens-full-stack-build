@@ -1,2 +1,3 @@
-import { redirect } from 'next/navigation'
-export default function Page() { redirect('/dashboard') }
+import { Home } from '@/components/latency/home'
+
+export default function Page() { return <Home /> }
