@@ -1,0 +1,20 @@
+'use client'
+import { useState } from 'react'
+import { AlertTriangle, Pause, Play, RotateCcw, Square, Zap } from 'lucide-react'
+import { scenarioNames, scenarioTargets, services, startChaos, type Scenario, type Simulation } from '@/lib/latency/engine'
+
+export function ChaosControls({ simulation, update, reset }: { simulation: Simulation; update: React.Dispatch<React.SetStateAction<Simulation | null>>; reset: () => void }) {
+  const [scenario, setScenario] = useState<Scenario>('database'); const [target, setTarget] = useState('postgres'); const [intensity, setIntensity] = useState(220); const [duration, setDuration] = useState(60); const [injectErrors, setInjectErrors] = useState(true)
+  const active = simulation.chaos.status === 'running' || simulation.chaos.status === 'paused'
+  const changeScenario = (value: Scenario) => { setScenario(value); setTarget(scenarioTargets[value]) }
+  const start = () => update(current => current ? startChaos(current, { scenario, target, intensity, duration, injectErrors }) : current)
+  const changeStatus = (status: Simulation['chaos']['status']) => update(current => current ? { ...current, chaos: { ...current.chaos, status }, events: status === 'complete' ? [...current.events, { id: `${current.tick}-stopped`, tick: current.tick, serviceId: current.chaos.target, type: 'stop', text: 'Injection stopped; services are recovering' }] : current.events } : current)
+  return <section className="panel chaos-panel" id="chaos"><div className="panel-heading compact"><div><div className="eyebrow">SIMULATION LAB</div><h2>Chaos injection</h2><p>Test how failures propagate through your system.</p></div><div className="chaos-icon"><Zap size={18}/></div></div>
+    <div className="sandbox-note"><AlertTriangle size={15}/><span>Sandbox mode <small>· No real services are affected</small></span></div>
+    <div className="control-fields"><label>Scenario<select value={scenario} disabled={active} onChange={e => changeScenario(e.target.value as Scenario)}>{Object.entries(scenarioNames).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label><label>Target service<select value={target} disabled={active} onChange={e => setTarget(e.target.value)}>{services.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
+    <label>Latency increase <span className="field-value">+{intensity} ms</span><input type="range" min="40" max="500" step="10" value={intensity} disabled={active} onChange={e => setIntensity(Number(e.target.value))}/></label><label>Duration <span className="field-value">{duration} seconds</span><input type="range" min="20" max="120" step="10" value={duration} disabled={active} onChange={e => setDuration(Number(e.target.value))}/></label>
+    <label className="check-label"><input type="checkbox" checked={injectErrors} disabled={active} onChange={e => setInjectErrors(e.target.checked)}/> Inject error rate increase</label></div>
+    {active && <div className="experiment-progress"><div><span>{simulation.chaos.status === 'paused' ? 'Paused' : 'Injection running'}</span><strong>{simulation.chaos.elapsed}s / {simulation.chaos.duration}s</strong></div><div className="progress-track"><span style={{ width: `${Math.min(100, simulation.chaos.elapsed / simulation.chaos.duration * 100)}%` }}/></div></div>}
+    <div className="chaos-actions">{!active ? <button className="primary-button" onClick={start}><Zap size={15}/> Start injection</button> : <><button className="primary-button" onClick={() => changeStatus(simulation.chaos.status === 'running' ? 'paused' : 'running')}>{simulation.chaos.status === 'running' ? <Pause size={15}/> : <Play size={15}/>} {simulation.chaos.status === 'running' ? 'Pause' : 'Resume'}</button><button className="secondary-button" onClick={() => changeStatus('complete')}><Square size={14}/> Stop</button></>}<button className="icon-button reset-button" onClick={reset} aria-label="Reset demo" title="Reset demo"><RotateCcw size={16}/></button></div>
+  </section>
+}
