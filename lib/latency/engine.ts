@@ -1,5 +1,6 @@
 export type Service = { id: string; name: string; kind: string; baseline: number; x: number; y: number }
 export type Dependency = { source: string; target: string; coefficient: number }
+export type SimulationModel = { services: Service[]; dependencies: Dependency[] }
 export type Metric = { tick: number; timestamp: number; latency: number; ema: number; slope: number; error: number; requests: number; cpu: number; memory: number; risk: number; ownRisk: number; dependencyRisk: number; trend: 'rising' | 'recovering' | 'stable' }
 export type Event = { id: string; tick: number; serviceId: string; type: 'injection' | 'trend' | 'prediction' | 'actual' | 'stop'; text: string }
 export type Scenario = 'database' | 'payment' | 'inventory'
@@ -41,7 +42,7 @@ export function ownRisk(latency: number, baseline: number, rate: number, change:
 export function propagateRisk(own: Record<string, number>, edges = dependencies): Record<string, number> {
   let result = { ...own }
   // The strongest dependency path wins, avoiding double-counting shared dependencies.
-  for (let pass = 0; pass < services.length; pass++) {
+  for (let pass = 0; pass < Object.keys(own).length; pass++) {
     const next = { ...result }
     for (const edge of edges) next[edge.source] = Math.max(next[edge.source] ?? 0, (own[edge.source] ?? 0) + (result[edge.target] ?? 0) * edge.coefficient * .58)
     result = Object.fromEntries(Object.entries(next).map(([id, value]) => [id, clamp(value)]))
@@ -52,12 +53,15 @@ export const status = (risk: number) => risk >= 70 ? 'Critical' : risk >= 45 ? '
 export function forecasts(metric: Metric, service: Service) {
   return [15, 30, 60].map(seconds => ({ seconds, latency: Math.max(service.baseline, metric.ema + Math.max(-service.baseline / 20, Math.min(service.baseline / 10, metric.slope)) * seconds), likelihood: clamp(metric.risk + Math.max(0, metric.slope / service.baseline) * seconds * 8), confidence: Math.max(35, 75 - seconds / 3) }))
 }
-export function createSimulation(now = Date.now()): Simulation {
-  let state: Simulation = { tick: 0, startedAt: now - 58_000, histories: Object.fromEntries(services.map(s => [s.id, []])), events: [], chaos: { status: 'idle', scenario: 'database', target: 'postgres', intensity: 220, duration: 60, injectErrors: true, elapsed: 0 } }
-  for (let i = 0; i < 30; i++) state = advance(state)
+const defaultModel: SimulationModel = { services, dependencies }
+
+export function createSimulation(now = Date.now(), model: SimulationModel = defaultModel): Simulation {
+  let state: Simulation = { tick: 0, startedAt: now - 58_000, histories: Object.fromEntries(model.services.map(s => [s.id, []])), events: [], chaos: { status: 'idle', scenario: 'database', target: model.services.find(service => service.id === 'postgres')?.id ?? model.services[0]?.id ?? '', intensity: 220, duration: 60, injectErrors: true, elapsed: 0 } }
+  for (let i = 0; i < 30; i++) state = advance(state, model)
   return state
 }
-export function advance(state: Simulation): Simulation {
+export function advance(state: Simulation, model: SimulationModel = defaultModel): Simulation {
+  const { services, dependencies } = model
   const tick = state.tick + 1
   const chaos = { ...state.chaos }
   if (chaos.status === 'running') chaos.elapsed += 2
@@ -83,7 +87,7 @@ export function advance(state: Simulation): Simulation {
     const error = clamp(.15 + Math.max(0, extras[service.id] / service.baseline - .4) * (chaos.injectErrors ? 2.8 : .35), 0, 30)
     partial[service.id] = { tick, timestamp: state.startedAt + tick * 2000, latency, ema: smoothed, slope: change, error, requests: Math.round(95 + index * 22 + 12 * Math.sin(tick * .2 + index)), cpu: clamp(27 + index * 4 + extras[service.id] / service.baseline * 18), memory: clamp(34 + index * 3 + extras[service.id] / service.baseline * 10), risk: 0, ownRisk: ownRisk(smoothed, service.baseline, error, change, trend), dependencyRisk: 0, trend }
   }
-  const risks = propagateRisk(Object.fromEntries(Object.entries(partial).map(([id, m]) => [id, m.ownRisk])))
+  const risks = propagateRisk(Object.fromEntries(Object.entries(partial).map(([id, m]) => [id, m.ownRisk])), dependencies)
   const histories = { ...state.histories }
   const events = [...state.events]
   for (const service of services) {
