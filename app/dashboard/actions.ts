@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { z } from 'zod'
 import { createClient } from '@/lib/supabase/server'
+import { createsCycle } from '@/lib/latency/topology'
 
 export type ActionState = { message: string; success?: boolean }
 
@@ -101,8 +102,42 @@ export async function createDependency(_state: ActionState, data: FormData): Pro
   const { supabase, user } = await authenticatedClient()
   const { data: project, error: projectError } = await supabase.from('projects').select('id').eq('id', parsed.data.projectId).eq('owner_id', user.id).maybeSingle()
   if (projectError || !project) return { message: 'Project not found or unavailable.' }
+  const [servicesResult, edgesResult] = await Promise.all([
+    supabase.from('services').select('id').eq('project_id', project.id).in('id', [parsed.data.source, parsed.data.target]),
+    supabase.from('dependencies').select('source_id, target_id').eq('project_id', project.id),
+  ])
+  if (servicesResult.error || edgesResult.error) return { message: 'Could not validate the dependency. Please try again.' }
+  if (servicesResult.data.length !== 2) return { message: 'Both services must belong to this project.' }
+  if (createsCycle(edgesResult.data, parsed.data.source, parsed.data.target)) return { message: 'This dependency would create a cycle.' }
   const { error } = await supabase.from('dependencies').insert({ project_id: project.id, source_id: parsed.data.source, target_id: parsed.data.target, coefficient: parsed.data.coefficient })
   if (error) return { message: error.code === '23505' ? 'That dependency already exists.' : 'Could not add the dependency. Check the services and try again.' }
   revalidatePath('/dashboard')
   return { message: 'Dependency added.', success: true }
 }
+
+export async function updateService(_state: ActionState, data: FormData): Promise<ActionState> {
+  const parsed = serviceSchema.extend({ serviceId: z.string().uuid() }).safeParse({ projectId: data.get('projectId'), serviceId: data.get('serviceId'), name: data.get('name'), kind: data.get('kind'), baseline: data.get('baseline') })
+  if (!parsed.success) return { message: 'Enter a valid service name, type, and baseline.' }
+  const { supabase, user } = await authenticatedClient()
+  const { data: project } = await supabase.from('projects').select('id').eq('id', parsed.data.projectId).eq('owner_id', user.id).maybeSingle()
+  if (!project) return { message: 'Project not found or unavailable.' }
+  const { data: updated, error } = await supabase.from('services').update({ name: parsed.data.name, kind: parsed.data.kind, baseline_ms: parsed.data.baseline }).eq('project_id', project.id).eq('id', parsed.data.serviceId).select('id').maybeSingle()
+  if (error || !updated) return { message: error?.code === '23505' ? 'A service with that name already exists in this project.' : 'Could not update the service.' }
+  revalidatePath('/dashboard')
+  return { message: 'Service updated.', success: true }
+}
+
+async function removeRecord(table: 'services' | 'dependencies', data: FormData): Promise<ActionState> {
+  const parsed = z.object({ projectId: z.string().uuid(), id: z.string().uuid() }).safeParse({ projectId: data.get('projectId'), id: data.get('id') })
+  if (!parsed.success) return { message: 'Invalid selection.' }
+  const { supabase, user } = await authenticatedClient()
+  const { data: project } = await supabase.from('projects').select('id').eq('id', parsed.data.projectId).eq('owner_id', user.id).maybeSingle()
+  if (!project) return { message: 'Project not found or unavailable.' }
+  const { data: removed, error } = await supabase.from(table).delete().eq('project_id', project.id).eq('id', parsed.data.id).select('id').maybeSingle()
+  if (error || !removed) return { message: 'Could not remove this item. It may still be referenced by saved history.' }
+  revalidatePath('/dashboard')
+  return { message: table === 'services' ? 'Service removed.' : 'Dependency removed.', success: true }
+}
+
+export async function deleteService(_state: ActionState, data: FormData): Promise<ActionState> { return removeRecord('services', data) }
+export async function deleteDependency(_state: ActionState, data: FormData): Promise<ActionState> { return removeRecord('dependencies', data) }

@@ -1,21 +1,23 @@
 # LatencyLens
 
-LatencyLens is a local, synthetic microservice observability demo. It simulates latency, estimates risk using explainable heuristics, and visualizes how a slow dependency can affect callers. **All displayed telemetry is demo data.** Forecasts are experimental estimates, not validated predictions or guarantees.
+LatencyLens simulates microservice latency and visualizes how slow dependencies can affect callers. **Telemetry and forecasts are synthetic heuristics**, not production measurements or validated predictions.
 
-## Local demo
+## Using the application
 
-Install dependencies with `pnpm install`, then run `pnpm dev` and open `/dashboard`. No Supabase credentials or paid APIs are needed. The simulation advances every two seconds while the page is open. A rolling window of 30 observations per service and recent events are stored in browser localStorage. Reset clears the current demo history and starts a new simulation. Data remains in the current browser only.
+- `/demo` is a local simulation; its rolling history is stored in the browser and does not require an account.
+- `/dashboard` requires Supabase email/password authentication. Signed-in users can create projects, services and dependencies, simulate a project topology, and save completed experiment snapshots. Services can be edited or removed, and dependencies can be removed. Removing a service may also remove related data.
+- The saved workspace stores topology and completed snapshot summaries in Supabase. The running simulation still executes in the browser; it is not live production telemetry. Simulation metrics and events are not continuously persisted.
 
-Select **Chaos lab**, choose a scenario and start an injection. Pause, resume or stop it; select **Service topology** and a node to inspect its metrics and forecasts. The graph's arrows point from callers to dependencies; simulated latency and risk propagate in the reverse direction.
+Start the development server with `pnpm install` and `pnpm dev`. The authenticated workspace requires the project's Supabase URL and publishable key. Database schema and row-level security must be provisioned separately; migrations are not currently checked into this repository.
 
 ## Prediction model
 
-EMA uses alpha 0.3. Slope is the EMA change per second. Three consecutive positive or negative changes above 0.5ms indicate a rising or recovering trend. The score combines latency above baseline, positive slope, error rate and trend persistence; dependency risk uses edge coefficients and the strongest path rather than summing overlapping paths. Forecasts extrapolate a bounded slope over 15, 30 and 60 seconds. These are simple deterministic heuristics, not machine learning.
+EMA uses alpha 0.3. Slope is the EMA change per second. Three consecutive positive or negative changes above 0.5ms indicate a rising or recovering trend. The score combines latency above baseline, positive slope, error rate and trend persistence. Dependency risk uses edge coefficients and the strongest path; forecasts extrapolate a bounded slope over 15, 30 and 60 seconds. These are deterministic heuristics, not machine learning.
 
 ## Verification
 
-Run `pnpm exec tsc --noEmit` and `node --experimental-strip-types --test tests/engine.test.ts` (Node 24). The app uses Next.js App Router, TypeScript, React Flow and Recharts and can be deployed to Vercel.
+Run `pnpm exec tsc --noEmit` and `node --experimental-strip-types --test tests/engine.test.ts tests/topology.test.ts` with Node 24.
 
-## Current scope and limitations
+## Current limitations
 
-This is the first local-demo milestone. Supabase persistence, authentication, RLS, service management, production ingestion, full historical analytics, GitHub delivery and production deployment are not yet implemented. No real service or production telemetry is changed. Browser tabs run independent simulations. A production URL and repository URL have not been created or verified.
+There is no production telemetry ingestion, complete incident workflow, or historical analytics. Topology cycle checks run in the server action and are not a database-level guarantee against concurrent or direct writes. Browser tabs run independent simulations. Production deployment has not been verified.
